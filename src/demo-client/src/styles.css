@@ -167,14 +167,14 @@ td .unit { color: var(--muted); margin-left: 3px; }
 td .id-raw { display: inline-block; max-width: 14ch; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
 tr.dlq td { background: var(--pill-negative-bg); }
 /* Lời giải thích bước đang chạy. */
-.seq-cap { display: flex; flex-direction: column; gap: 6px; padding: 14px 18px; border-radius: var(--radius-card); background: var(--raised); border-left: 4px solid var(--accent); min-height: 84px; }
-.seq-cap .meta { color: var(--muted); font-size: 14px; }
-.seq-cap .say { font-size: 20px; font-weight: 500; line-height: 1.4; animation: fade-up 260ms var(--ease) both; }
+.seq-cap { display: flex; flex-direction: column; gap: 4px; padding: 10px 14px; border-radius: var(--radius-card); background: var(--raised); border-left: 4px solid var(--accent); min-height: 58px; }
+.seq-cap .meta { color: var(--muted); font-size: 13px; }
+.seq-cap .say { font-size: 16px; font-weight: 500; line-height: 1.35; animation: fade-up 260ms var(--ease) both; }
 .seq-cap .kind.rest { color: var(--accent); } .seq-cap .kind.amqp { color: var(--driver); } .seq-cap .kind.dlq { color: var(--negative); }
 /* Topology: dây xám = đường có thể gọi, đậm hơn = đã dùng. Lệnh đang chạy: dây sáng + quầng, phong bì mang tên API chạy tới giữa,
    chấm chạy liên tục, nút nhận gợn sóng rồi hiện việc nó làm. Màu: HTTP xanh, AMQP vàng, Redis tím, việc trong service xanh lá. */
 .topo-wrap { border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface); --redis: #8a3ffc; --db: var(--positive); }
-.topo { display: block; font-family: inherit; }
+.topo { display: block; font-family: inherit; max-height: 360px; margin: 0 auto; }
 .topo .edge { stroke: var(--rule); stroke-width: 2.5; }
 .topo .edge.used { stroke: var(--control); }
 .topo .call { --c: var(--accent); animation: fade-in 350ms ease-out both; } /* mỗi bước hiện dần, không bật lên đột ngột */
@@ -219,7 +219,7 @@ tr.dlq td { background: var(--pill-negative-bg); }
 .legend .sw.amqp { background: var(--driver); } .legend .sw.redis { background: var(--redis); } .legend .sw.db { background: var(--positive); }
 .seq-cap.rest, .seq-cap.reply { border-left-color: var(--accent); } .seq-cap.amqp { border-left-color: var(--driver); }
 .seq-cap.redis { border-left-color: #8a3ffc; } .seq-cap.db { border-left-color: var(--positive); } .seq-cap.dlq { border-left-color: var(--negative); }
-.topo-log { margin: 0; padding-left: 28px; display: flex; flex-direction: column; gap: 4px; font-size: 15px; color: var(--muted); }
+.topo-log { margin: 0; padding-left: 28px; display: flex; flex-direction: column; gap: 4px; font-size: 15px; color: var(--muted); max-height: 180px; overflow-y: auto; }
 .topo-log li { padding: 4px 8px; border-radius: 6px; }
 .topo-log li.cur { color: var(--text); background: var(--raised); }
 .topo-log .kind { display: inline-block; width: 56px; font: 600 12px "IBM Plex Mono", ui-monospace, monospace; }

@@ -46,47 +46,68 @@ function stepsOf(e) {
   const made = b.occurredAt ?? e.receivedAt;
   const seen = e.receivedAt ?? made;
   const st = b.payload?.status;
-  if (e.deadLettered) return [S(seen, "dlq", "rabbit", "rabbit", `DLQ · ${type}`, `Retry 2s → 5s → 10s vẫn lỗi: RabbitMQ chuyển ${type} sang dead-letter queue.`)];
+  if (e.deadLettered) {
+    return [S(seen, "dlq", "rabbit", "rabbit", `DLQ · ${type}`, `Retry 2s → 5s → 10s vẫn lỗi: RabbitMQ chuyển ${type} sang dead-letter queue.`)];
+  }
   if (type === "matching.saga-changed") {
-    const note = S(made, "note", "matching", "matching", `saga: ${st}`, `Saga lưu bước ${st} vào bảng matching_sagas trước khi đi tiếp.`);
-    return st === "CANDIDATE_SELECTED"
-      ? [S(made, "redis", "matching", "redis", "GEOSEARCH 3 km", "Saga hỏi Redis: tài xế rảnh nào gần điểm đón nhất.", "trả danh sách gần nhất"), note]
-      : [note];
+    if (st === "CANDIDATE_SELECTED") {
+      return [S(made, "redis", "matching", "redis", "GEOSEARCH (tìm tài xế)", "Saga hỏi Redis GEO tìm tài xế rảnh gần điểm đón nhất.", "lấy ứng viên")];
+    }
+    if (st === "COMPENSATED" || st === "FAILED") {
+      return [S(made, "note", "matching", "matching", `saga: ${st}`, `Saga kết thúc ở trạng thái ${st}.`)];
+    }
+    return [];
   }
 
   const out = [];
   const add = (...s) => out.push(S(made, ...s));
   if (type === "trip.created") {
-    add("rest", "client", "gateway", "POST /api/trips", "Khách bấm Đặt xe: trình duyệt gửi request kèm JWT tới gateway.", "kiểm JWT");
-    add("rest", "gateway", "trip", "POST /api/trips", "Gateway gắn X-User-Id, hỏi Consul địa chỉ trip-service rồi chuyển request.", "kiểm role PASSENGER");
-    add("rest", "trip", "matching", "GET /internal/matching/supply", "trip-service hỏi matching có bao nhiêu tài xế rảnh quanh điểm đón để tính giá.", "đếm tài xế rảnh");
-    add("reply", "matching", "trip", `surge ×${Number(b.payload?.surgeMultiplier ?? 1).toFixed(2)}`, "matching trả số tài xế rảnh; trip tính cước nhân hệ số giá.", "tính cước");
-    add("db", "trip", "trip", "INSERT trip + outbox", "trip lưu chuyến và ghi event trip.created vào bảng outbox trong CÙNG một transaction.");
-    add("reply", "trip", "gateway", "201 Created", "trip trả 201: chuyến đang REQUESTED, chưa có tài xế.");
-    add("reply", "gateway", "client", "201 Created", "Khách nhận kết quả ngay. Việc tìm tài xế chạy nền qua event.");
-  } else if (type === "trip.driver-rejected" && b.payload?.actor === "SYSTEM") {
-    add("db", "trip", "trip", "Hết hạn nhận → MATCHING + outbox", "Tài xế không bấm Nhận chuyến sau 60 s: AcceptTimeoutJob của trip tự coi như từ chối, chuyến quay lại tìm tài xế khác.");
-  } else if (ACTION[type]) {
-    const [action, who] = ACTION[type];
-    add("rest", "client", "gateway", `POST …/${short(b.aggregateId)}/${action}`, `${who}: request kèm JWT của tài xế.`, "kiểm JWT");
-    add("rest", "gateway", "trip", `POST …/${action}`, "Gateway gắn X-Driver-Id rồi chuyển request.", "khoá dòng, kiểm tài xế");
-    add("db", "trip", "trip", `UPDATE → ${st} + outbox`, "trip kiểm bước chuyển trạng thái, đổi trạng thái và ghi outbox trong cùng transaction.");
-    add("reply", "trip", "gateway", `200 ${st}`, "trip trả kết quả.");
-    add("reply", "gateway", "client", `200 ${st}`, "Tài xế nhận kết quả ngay.");
-  } else if (type === "trip.driver-assigned") {
-    add("rest", "matching", "trip", "POST /internal/…/assign-driver", "Saga gán tài xế vào chuyến, kèm Idempotency-Key nên gọi lại không gán hai lần.", "UPDATE + outbox");
-    add("reply", "trip", "matching", "200 DRIVER_ASSIGNED", "trip đã đổi chuyến sang DRIVER_ASSIGNED.");
-  } else if (type === "driver.reserved") {
-    add("rest", "matching", "driver", `POST /internal/drivers/${short(b.aggregateId)}/reserve`, "Saga giữ tài xế. Hai chuyến tranh nhau thì chỉ một chuyến thắng, nhờ câu UPDATE nguyên tử.", "UPDATE … WHERE AVAILABLE");
-    add("reply", "driver", "matching", "200 RESERVED", "Giữ được tài xế.");
+    add("rest", "client", "gateway", "POST /api/trips", "Khách bấm Đặt xe: gửi request kèm JWT tới API Gateway.", "kiểm JWT");
+    add("rest", "gateway", "trip", "Tạo chuyến + Outbox", "Gateway chuyển tới trip-service: tính cước, lưu DB (REQUESTED) + Outbox.", "lưu chuyến");
+    out[0].start = true;
+    out.push(S(seen, "amqp", "trip", "rabbit", "trip.created", "Outbox đẩy sự kiện trip.created lên RabbitMQ.", "exchange"));
+    out.push(S(seen, "amqp", "rabbit", "matching", "trip.created", "matching-service nhận trip.created từ Queue để bắt đầu Saga.", "bắt đầu Saga"));
+    return out;
   }
-  // Bước đầu của một thao tác người dùng (đặt xe, tài xế bấm nút): đồ thị nhảy tới đây khi thao tác mới xảy ra.
-  if (out.length && (type === "trip.created" || ACTION[type])) out[0].start = true;
-  out.push(S(seen, "amqp", lane(b.producer), "rabbit", type, `Outbox relay của ${b.producer} đẩy ${type} lên exchange rideflow.events.`, "route theo routing key"));
-  // RabbitMQ chép vào mọi queue cùng lúc; tách mỗi queue một bước để đồ thị chỉ có một đường mỗi lúc.
-  const subs = listen(type);
-  subs.forEach(([to, queue, what], k) =>
-    out.push(S(seen, "amqp", "rabbit", to, type, `RabbitMQ chép ${type} vào queue ${queue}${subs.length > 1 ? ` (${k + 1}/${subs.length}, cùng lúc)` : ""}: ${to} ${what}.`, "inbox ✓ rồi xử lý")));
+  if (type === "driver.reserved") {
+    add("rest", "matching", "driver", "Atomic Reserve", `Saga giữ tài xế ${short(b.aggregateId)} bằng UPDATE nguyên tử (chống trùng).`, "RESERVED");
+    return out;
+  }
+  if (type === "trip.driver-assigned") {
+    add("rest", "matching", "trip", "Assign Driver", "Saga gán tài xế vào chuyến (Idempotent) → DRIVER_ASSIGNED.", "DRIVER_ASSIGNED");
+    return out;
+  }
+  if (type === "driver.released") {
+    out.push(S(seen, "amqp", "driver", "rabbit", "driver.released", `Tài xế ${short(b.aggregateId)} được nhả về AVAILABLE (bù trừ hoặc hết hạn 30s).`, "nhả tài xế"));
+    return out;
+  }
+  if (type === "trip.driver-rejected") {
+    if (b.payload?.actor !== "SYSTEM") {
+      add("rest", "gateway", "trip", "Reject (Từ chối)", "Tài xế bấm Từ chối chuyến → trip-service cập nhật + Outbox.");
+      out[0].start = true;
+    }
+    out.push(S(seen, "amqp", "rabbit", "matching", "trip.driver-rejected", "matching-service nhận sự kiện từ chối để nhả tài xế cũ và tìm người mới.", "tìm người khác"));
+    return out;
+  }
+  if (ACTION[type]) {
+    const [action, who] = ACTION[type];
+    add("rest", "gateway", "trip", `${who} (${action})`, `${who}: cập nhật trạng thái chuyến → ${st}.`, st);
+    out[0].start = true;
+    if (type === "trip.completed") {
+      out.push(S(seen, "amqp", "trip", "rabbit", "trip.completed", "Outbox đẩy sự kiện hoàn thành chuyến lên RabbitMQ.", "fanout"));
+      out.push(S(seen, "amqp", "rabbit", "payment", "trip.completed", "payment-service nhận tin để thu tiền chuyến.", "thanh toán"));
+      out.push(S(seen, "amqp", "rabbit", "notification", "trip.completed", "notification-service gửi thông báo hoàn thành cho khách & tài xế.", "gửi thông báo"));
+    }
+    return out;
+  }
+  if (type === "trip.no-driver") {
+    out.push(S(seen, "amqp", "rabbit", "trip", "trip.no-driver", "Không tìm được tài xế → trip-service đóng chuyến ở NO_DRIVER.", "NO_DRIVER"));
+    return out;
+  }
+  if (type === "payment.succeeded" || type === "payment.failed") {
+    out.push(S(seen, "amqp", "rabbit", "trip", type, `trip-service nhận ${type} để chốt trạng thái thanh toán.`, st));
+    return out;
+  }
   return out;
 }
 
@@ -318,9 +339,9 @@ export default function Flow({ tripId }) {
         </div>
       </div>
 
-      <ol className="topo-log" start={Math.max(1, n - 5)}>
-        {steps.slice(Math.max(0, n - 6), n).map((s, i, arr) => (
-          <li key={`${n}-${i}`} className={i === arr.length - 1 ? "cur" : ""}>
+      <ol className="topo-log">
+        {steps.slice(0, n).map((s, i, arr) => (
+          <li key={i} className={i === arr.length - 1 ? "cur" : ""}>
             <span className={`kind ${s.kind}`}>{TAG[s.kind]}</span>
             <b>{NAME[s.from]}</b>
             {s.to[0] !== s.from && <> → <b>{s.to.map((t) => NAME[t]).join(" + ")}</b></>}
