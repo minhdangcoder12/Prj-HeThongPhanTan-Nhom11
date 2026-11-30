@@ -1,222 +1,298 @@
-# RideFlow – Ride-hailing microservices (DS03)
+# RideFlow – Hệ thống Gọi xe Phân tán theo Kiến trúc Microservices & Hướng Sự kiện (DS03)
 
-Đồ án môn Hệ thống phân tán, topic **DS03**: mô phỏng Grab/Uber bằng microservices, minh hoạ **REST + message queue, Saga/compensation, atomic reservation, Transactional Outbox/Inbox, idempotency, bounded retry + DLQ, correlation ID**.
+**Bài tập lớn Học phần: Các hệ thống phân tán** · **Học viện Công nghệ Bưu chính Viễn thông (PTIT) – Khoa CNTT 1**
+- **Giảng viên hướng dẫn:** TS. Kim Ngọc Bách
+- **Lớp học phần:** E23HTTT02 · **Nhóm thực hiện:** Nhóm 11
+- **Sinh viên thực hiện:**
+  - Nguyễn Minh Đăng – `B23DCDT045`
+  - Phạm Hải Long – `B23DCVT258`
+  - Lê Nguyên Nhật Minh – `B23DCVT274`
 
-- Kế hoạch, đối chiếu đề bài: [`docs/plan/implementation-plan.md`](docs/plan/implementation-plan.md) (§11)
-- Phân công, ma trận test, lịch đến 22/11: [`docs/plan/team-split.md`](docs/plan/team-split.md)
-- Quy trình làm việc với AI agent: [`docs/plan/agentic-workflow.md`](docs/plan/agentic-workflow.md)
-- **Quy tắc làm việc chung (mọi thành viên phải đọc): [`CONTRIBUTING.md`](CONTRIBUTING.md)**
-- Hợp đồng: [`contracts/asyncapi/asyncapi.yaml`](contracts/asyncapi/asyncapi.yaml), [`contracts/openapi/public-api.yaml`](contracts/openapi/public-api.yaml)
+---
 
-## Kiến trúc
+## 📄 Báo cáo Bài tập lớn & Tài liệu Dự án
 
-### Tổng quan
+> **[📘 Xem trực tiếp Báo cáo Bài tập lớn (PDF – `docs/report.pdf`)](docs/report.pdf)** *(hiển thị trực tiếp trên GitHub)*
+>
+> - 📝 Bản nguồn Word: [`docs/BaoCao_BTL_HeThongPhanTan_Nhom11.docx`](docs/BaoCao_BTL_HeThongPhanTan_Nhom11.docx)
+> - 📐 Hợp đồng giao thức: [`contracts/openapi/public-api.yaml`](contracts/openapi/public-api.yaml) (OpenAPI 3.0.3) · [`contracts/asyncapi/asyncapi.yaml`](contracts/asyncapi/asyncapi.yaml) (AsyncAPI 3.0.0 – 17 sự kiện)
+> - 📋 Tài liệu kế hoạch & quy ước nhóm: [`CONTRIBUTING.md`](CONTRIBUTING.md) · [`docs/plan/implementation-plan.md`](docs/plan/implementation-plan.md) · [`docs/plan/team-split.md`](docs/plan/team-split.md)
+
+### Tóm tắt nội dung Báo cáo (`docs/report.pdf`)
+
+RideFlow mô phỏng nền tảng gọi xe phân tán (Grab/Uber) theo kiến trúc **Microservices** và **Event-Driven Architecture**, gồm **1 API Gateway**, **6 microservice nghiệp vụ độc lập**, **1 thư viện kỹ thuật dùng chung (`rideflow-common`)** và **1 giao diện Demo Client (React + Vite)** có đồ thị luồng sự kiện trực quan theo thời gian thực. Toàn bộ backend phát triển trên **Java 21, Spring Boot 3.3.4, Spring Cloud 2023.0.3**, tuân thủ đồng nhất **kiến trúc Hexagonal 4 lớp** được kiểm chứng tự động bằng **ArchUnit 1.4.0** trên cả 6 dịch vụ.
+
+| Phần trong Báo cáo | Nội dung chính | Đối chiếu Đề tài DS03 |
+|---|---|---|
+| **Mở đầu & Tóm tắt** | Thông tin nhóm, phân công theo *vertical slice* (19đ/thành viên), tóm tắt kỹ thuật | Mục 1–3 |
+| **Chương 1** | Bối cảnh bài toán, yêu cầu chức năng (FR1–FR6), phi chức năng (NFR1–NFR5), đối chiếu 10 tính năng nâng cao | Mục 4, 7.2, 7.3, 7.5 |
+| **Chương 2** | Phân tích 7 thách thức phân tán (V1–V7), lựa chọn giải pháp, kiến trúc tổng thể & Hexagonal + ArchUnit | Mục 5–7 |
+| **Chương 3** | Thiết kế REST công khai (`/api/**`) & nội bộ (`/internal/**`), Topology RabbitMQ (17 event), máy trạng thái chuyến & Dynamic Pricing, Consul + Tracing | Mục 8–9 |
+| **Chương 4** | Phân tầng nhất quán (ACID nội bộ + Eventual Consistency xuyên service), **Atomic SQL Reservation**, **Saga Orchestration**, khử trùng đa tầng | Mục 10 |
+| **Chương 5** | **Transactional Outbox** (`SKIP LOCKED`), **Bounded Retry** (`2s → 5s → 10s`) + **DLQ Reprocess**, **Circuit Breaker (Resilience4j)**, phục hồi sự cố & bảo mật chiều sâu | Mục 11–12 |
+| **Chương 6 & Phụ lục** | Ánh xạ công nghệ – mã nguồn, Docker Compose & Multi-instance Scaling, **43 lớp test tự động** + **7 kịch bản E2E**, hạn chế & hướng phát triển, lược đồ 6 DB Flyway | Mục 7.4, 13–19 |
+
+---
+
+## 🏗️ Kiến trúc Hệ thống
+
+### Sơ đồ tổng quan
 
 ```mermaid
 flowchart TB
-    UI["🖥️ Demo client · React + Vite · :5173"]
-    GW["🚪 API Gateway · :8080<br/>định tuyến /api/** · correlation ID · giới hạn body 64KB"]
+    UI["🖥️ Demo Client · React + Vite · :5173<br/>Passenger · Driver · Topology Flow · Monitor SSE · Chaos"]
+    GW["🚪 API Gateway · :8080<br/>JWT HS256 · X-Correlation-Id · maxSize 64KB · lb:// qua Consul · SSE Tap"]
 
-    subgraph BIZ["6 service nghiệp vụ – mỗi service 1 database PostgreSQL riêng"]
+    subgraph BIZ["6 Microservices nghiệp vụ (Hexagonal + ArchUnit) – mỗi service 1 DB PostgreSQL riêng"]
         direction LR
-        USER["👤 user<br/>:8081"]
-        TRIP["🧾 trip<br/>:8083"]
-        MATCH["🧭 matching<br/>:8084"]
-        DRIVER["🚗 driver<br/>:8082"]
-        PAY["💳 payment<br/>:8085"]
-        NOTI["🔔 notification<br/>:8086"]
-        MATCH -->|"assign-driver"| TRIP
-        MATCH -->|"reserve · release"| DRIVER
+        USER["👤 user-service<br/>:8081 · rideflow_user"]
+        DRIVER["🚗 driver-service<br/>:8082 · rideflow_driver"]
+        TRIP["🧾 trip-service<br/>:8083 · rideflow_trip"]
+        MATCH["🧭 matching-service<br/>:8084 · rideflow_matching"]
+        PAY["💳 payment-service<br/>:8085 · rideflow_payment"]
+        NOTI["🔔 notification-service<br/>:8086 · rideflow_notification"]
+
+        TRIP -->|"GET /internal/matching/supply"| MATCH
+        MATCH -->|"POST /internal/.../reserve · release (CB)"| DRIVER
+        MATCH -->|"POST /internal/.../assign-driver (CB)"| TRIP
     end
 
-    MQ{{"🐇 RabbitMQ · rideflow.events + DLX rideflow.dlx"}}
-    REDIS[("Redis GEO")]
+    MQ{{"🐇 RabbitMQ 3.13<br/>rideflow.events + DLX rideflow.dlx"}}
+    REDIS[("⚡ Redis 7.2 GEO<br/>drivers:available:geo")]
+    CONSUL["🧭 Consul 1.19 · :8500<br/>Service Discovery & Health"]
+    OBS["🔭 Observability<br/>Jaeger :16686 · Loki/Promtail/Grafana :3000"]
 
-    UI -->|"REST + SSE"| GW
-    GW -->|"REST /api/**"| BIZ
+    UI -->|"REST /api/** + SSE"| GW
+    GW -->|"lb://<service>"| BIZ
+    BIZ -.->|"đăng ký & health 10s"| CONSUL
+    GW -.->|"khám phá instance"| CONSUL
     MATCH --- REDIS
-    BIZ <-.->|"event"| MQ
-    MQ -.->|"mọi event → màn hình Monitor"| GW
+    BIZ <-.->|"17 sự kiện AMQP (Outbox/Inbox)"| MQ
+    MQ -.->|"monitor.tap.q → SSE"| GW
+    BIZ -.->|"OTLP traceId + MDC logs"| OBS
 ```
 
-**Đường liền** = gọi REST đồng bộ · **Đường đứt** = event bất đồng bộ qua RabbitMQ.
+* **Đường liền**: Giao tiếp REST đồng bộ (`/api/**` qua Gateway, `/internal/**` nội bộ kèm `Idempotency-Key` và Circuit Breaker).
+* **Đường đứt**: Sự kiện bất đồng bộ qua RabbitMQ (`rideflow.events`), khám phá dịch vụ Consul và luồng quan sát OTLP/SSE.
 
-### Các service
+### Trách nhiệm và bất biến dữ liệu từng thành phần
 
-| Service | Port | Database | Nhiệm vụ chính | Phụ trách |
-|---|---|---|---|---|
-| api-gateway | 8080 | – | Cửa vào duy nhất `/api/**`, gắn `X-Correlation-Id`, chặn body > 64KB, đẩy event cho Monitor qua SSE | Cả nhóm |
-| user-service | 8081 | `rideflow_user` | Đăng ký (role khách/tài xế), đăng nhập, JWT | A |
-| driver-service | 8082 | `rideflow_driver` | Trạng thái, vị trí tài xế; **giữ chỗ nguyên tử** (1 tài xế không nhận 2 chuyến) | B |
-| trip-service | 8083 | `rideflow_trip` | Vòng đời chuyến đi, tính cước | A |
-| matching-service | 8084 | `rideflow_matching` + Redis | Tìm tài xế gần nhất, điều phối **Saga** và compensation | B (Saga), C (Redis) |
-| payment-service | 8085 | `rideflow_payment` | Giả lập thanh toán khi chuyến hoàn thành | C |
-| notification-service | 8086 | `rideflow_notification` | Gửi thông báo cho khách và tài xế; retry → DLQ | C |
+| Thành phần | Cổng / DB | Trách nhiệm cốt lõi | Bất biến dữ liệu sở hữu |
+|---|---|---|---|
+| `api-gateway` | `:8080` *(không DB)* | Cửa vào duy nhất `/api/**`, xác thực JWT HS256, tước header giả (`X-User-Id`, `X-User-Role`, `X-Driver-Id`), gắn `X-Correlation-Id`, chặn body > 64 KB (`413`), định tuyến `lb://` qua Consul, phát SSE `/api/monitor/events` | Chặn tuyệt đối `/internal/**` từ bên ngoài (`404`) |
+| `user-service` | `expose 8081` / `rideflow_user` | Đăng ký (`PASSENGER`/`DRIVER`), đăng nhập, băm mật khẩu BCrypt, cấp JWT HS256 (hạn 8h) | `uq_users_email`; cấm tự đăng ký `ADMIN` |
+| `driver-service` | `expose 8082` / `rideflow_driver` | Hồ sơ, trạng thái (`OFFLINE`/`AVAILABLE`/`RESERVED`/`ON_TRIP`), vị trí GPS, **Atomic SQL Reserve/Release**, `DriverReservationSweeper` (lease 90s) | Tại một thời điểm, 1 tài xế thuộc tối đa 1 chuyến |
+| `trip-service` | `expose 8083` / `rideflow_trip` | Máy trạng thái chuyến đi (`TripStatus`), tính cước Haversine (`12.000đ + 4.000đ/km`) × **Dynamic Pricing** (`1.00–2.00`), timeout nhận chuyến 60s, lưu `trip_status_history`, phát sự kiện qua Outbox | Chuyển trạng thái hợp lệ theo `TripStatus.NEXT` (sai → `409`) |
+| `matching-service` | `expose 8084` / `rideflow_matching` + Redis | Đồng bộ **Redis GEO** (`GEOADD`/`ZREM`/`GEOSEARCH`), API nguồn cung 3 km, **Saga Orchestrator** (`MatchingSagaCoordinator`), bù trừ `COMPENSATED`, `SagaRecoveryJob`, **Resilience4j Circuit Breaker** | Mỗi chuyến đi có tối đa 1 Saga (`uq_saga_trip`) |
+| `payment-service` | `expose 8085` / `rideflow_payment` | Tiêu thụ `trip.completed` qua Inbox, giả lập cổng thanh toán, phát `payment.succeeded` / `payment.failed` qua Outbox | Mỗi chuyến chỉ thu tiền đúng 1 lần (`uq_payment_trip`) |
+| `notification-service` | `expose 8086` / `rideflow_notification` | Gửi thông báo cho khách & tài xế; thử lại có giới hạn `2s → 5s → 10s` → `.dlq`; API đẩy xử lý lại DLQ (`reprocess`) | Mỗi cặp `(event_id, consumer)` chỉ xử lý đúng 1 lần |
+| `rideflow-common` | Thư viện JAR | `EventEnvelope`, `OutboxWriter`/`OutboxRelay` (`FOR UPDATE SKIP LOCKED`), `InboxGuard`, `CorrelationIdFilter`, `RideflowArchRules`, cấu hình OTLP & AMQP retry chung | Chỉ chứa mã kỹ thuật; không chứa domain dùng chung |
 
-### Giao tiếp
+---
 
-| Kiểu | Dùng khi | Cơ chế tin cậy |
+## ⚙️ Các Cơ chế Phân tán Cốt lõi & 10 Tính năng Nâng cao (Mục 7.5)
+
+| Cơ chế / Tính năng | Lớp / Cấu hình tiêu biểu trong mã nguồn | Điểm hiện thực nổi bật |
 |---|---|---|
-| **REST đồng bộ** | Client → gateway → service; matching gọi `/internal/**` của driver/trip | Timeout, retry có giới hạn, `Idempotency-Key` |
-| **Event bất đồng bộ** | Thông báo thay đổi trạng thái (`trip.created`, `driver.reserved`, `payment.succeeded`…) | Transactional Outbox khi gửi, Inbox chống trùng khi nhận, retry 2s → 5s → 10s rồi vào DLQ |
-| **SSE** | Gateway đẩy toàn bộ event lên màn hình Monitor | Chỉ để quan sát khi demo |
+| **Atomic SQL Reservation** | `DriverJpaRepository.atomicReserve`, `DriverCommands` | `UPDATE drivers SET status='RESERVED'... WHERE id=:id AND status='AVAILABLE'` (khóa dòng PostgreSQL, thua → `409 Conflict`) + `DriverReservationSweeper` nhả quá hạn lease 90s |
+| **Saga Orchestration & Compensation** | `MatchingSagaCoordinator`, `SagaRecoveryJob`, `DriverRejectedListener` | Commit trạng thái vào `matching_sagas` trước mỗi bước REST; lỗi gán chuyến → `COMPENSATING` → `release` tài xế → `COMPENSATED` + phát `trip.no-driver`; tự phục hồi khi crash |
+| **Transactional Outbox & Inbox** | `OutboxWriter`, `OutboxRelay`, `InboxGuard` (`rideflow-common`) | Ghi `outbox_event` cùng giao dịch nghiệp vụ, quét mỗi 500ms với `FOR UPDATE SKIP LOCKED`; khử trùng consumer bằng `INSERT INTO inbox_event ... ON CONFLICT DO NOTHING` |
+| **Idempotency đa tầng** | `idempotency_record`, `uq_saga_trip`, `uq_payment_trip` | `Idempotency-Key` trên `POST /api/trips` và toàn bộ lệnh `/internal/**` (`/reserve`, `/release`, `/assign-driver`) lưu kèm `status_code` & `response_body` |
+| **Bounded Retry & DLQ Reprocess** | `rideflow-common.yml`, `RideflowMessaging`, `NotificationDlqController` | Spring AMQP retry tối đa 4 lần (`2s → 5s → 10s`, `default-requeue-rejected=false`) → `rideflow.dlx` → `<queue>.dlq`; API `POST /api/notifications/dlq/reprocess` |
+| **1–4. Gateway, Outbox, Compose, SSE UI** | `api-gateway`, `deploy/docker-compose.yml`, `src/demo-client` | 1 Dockerfile multi-stage chung; Demo Client hiển thị đồ thị Topology động + bảng Monitor SSE thời gian thực |
+| **5. Redis GEO Projection** | `RedisDriverLocator`, `DriverProjectionListener` | Cập nhật `drivers:available:geo` theo sự kiện `driver.*`; truy vấn `GEOSEARCH` tìm 5 ứng viên gần nhất |
+| **6. Consul Service Discovery** | `rideflow-common.yml`, `api-gateway/application.yml` | Instance ID ngẫu nhiên `${spring.application.name}-${random.uuid}`, health check 10s, định tuyến cân bằng tải `lb://<service>` |
+| **7. Dynamic Pricing (Surge)** | `Fare`, `SurgePricing`, `InternalMatchingSupplyController` | Hệ số `clamp(chuyến chờ / tài xế rảnh trong 3 km, 1.00, 2.00)`, tự động hạ cấp mềm về `1.00` nếu lỗi mạng |
+| **8. Resilience4j Circuit Breaker** | `HttpDriverServiceClient`, `HttpTripServiceClient`, `matching/application.yml` | `slidingWindowSize=5`, `minimumNumberOfCalls=3`, `failureRateThreshold=50%`, `waitDurationInOpenState=5s`, tự chuyển `HALF_OPEN` |
+| **9. Multi-instance Scaling** | `scripts/scale.sh`, `expose` cổng nội bộ | Scale song song nhiều bản sao `matching-service` & `trip-service` không trùng lặp nhờ Competing Consumers + `SKIP LOCKED` + `UNIQUE(trip_id)` |
+| **10. Distributed Tracing & Logging** | Jaeger (`:16686`), `deploy/observability/` (Loki/Promtail/Grafana `:3000`) | Micrometer OpenTelemetry nối liền `traceId` và `X-Correlation-Id` xuyên suốt REST + RabbitMQ + MDC log |
 
-### Luồng chính: đặt xe → hoàn thành → thanh toán
+### Luồng chính: Đặt xe → Saga ghép tài xế → Chạy chuyến → Thanh toán
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor P as Khách
+    actor P as Hành khách
+    actor Dr as Tài xế
+    participant GW as API Gateway
     participant T as trip-service
     participant M as matching-service
+    participant R as Redis GEO
     participant D as driver-service
     participant Pay as payment-service
     participant N as notification-service
 
-    P->>T: Đặt xe (POST /api/trips) – tính cước
-    T-)M: trip.created
-    M->>D: Giữ chỗ tài xế gần nhất (REST)
-    alt Tài xế đã bị khách khác giữ
-        D-->>M: 409 → thử tài xế kế tiếp
+    P->>GW: POST /api/trips (JWT + Idempotency-Key)
+    GW->>T: Chuyển tiếp kèm X-User-Id (lb://trip-service)
+    T->>M: GET /internal/matching/supply (bán kính 3 km)
+    M-->>T: Số tài xế rảnh → tính cước Haversine × surge
+    T-)M: trip.created (qua Transactional Outbox)
+    M->>R: GEOSEARCH tìm tối đa 5 tài xế gần nhất
+    M->>D: POST /internal/drivers/{id}/reserve (Atomic SQL, lease 90s)
+    alt Tranh chấp đồng thời (tài xế vừa bị chuyến khác giữ)
+        D-->>M: 409 Conflict → thử ứng viên kế tiếp
     end
-    M->>T: Gán tài xế (REST)
-    alt Gán thất bại
-        M->>D: Thả tài xế (compensation)
+    M->>T: POST /internal/trips/{id}/assign-driver
+    alt Gán chuyến thất bại (503 / Circuit Breaker OPEN)
+        M->>D: POST /internal/drivers/{id}/release (Saga Compensation)
+        M-)T: trip.no-driver → đóng chuyến NO_DRIVER
     end
-    T-)N: trip.driver-assigned → báo khách và tài xế
-    Note over T: Tài xế nhận → bắt đầu → hoàn thành
+    T-)N: trip.driver-assigned → thông báo khách & tài xế
+    Dr->>GW: POST /api/trips/{id}/accept → arrive → start → complete
+    GW->>T: Chuyển trạng thái ACCEPTED → ARRIVED → IN_PROGRESS → COMPLETED
     T-)Pay: trip.completed
+    T-)D: trip.completed → trả tài xế về AVAILABLE
     Pay-)T: payment.succeeded → chuyến PAID
-    Pay-)N: báo đã thanh toán
+    Pay-)N: Thông báo thanh toán thành công
 ```
 
-Mũi tên `->>` là REST, mũi tên `-)` là event qua RabbitMQ.
+---
 
-## Cấu trúc repo
+## 📂 Cấu trúc Repository
 
 ```text
 Prj-HeThongPhanTan-Nhom11/
-├── README.md                    # mô tả, kiến trúc, cài đặt, chạy, demo, phân công
-├── CONTRIBUTING.md              # quy tắc làm việc chung của nhóm (R0–R9, Git, checklist PR)
-├── .env.example                 # mẫu cấu hình, KHÔNG chứa bí mật → copy thành .env
-├── pom.xml                      # Maven gốc, gom 8 module Java
-├── mvnw, mvnw.cmd, .mvn/        # Maven Wrapper – build không cần cài Maven
+├── README.md                                  # Tổng quan, kiến trúc, hướng dẫn chạy, kiểm thử & liên kết báo cáo
+├── CONTRIBUTING.md                            # Quy ước kiến trúc (R0–R9), quy trình Git & checklist review
+├── .env.example                               # Mẫu biến môi trường (copy thành .env trước khi chạy)
+├── pom.xml                                    # Maven multi-module gốc (Java 21, Spring Boot 3.3.4, 8 module)
+├── mvnw, mvnw.cmd, .mvn/                      # Maven Wrapper
+├── .github/workflows/ci.yml                   # GitHub Actions CI: ./mvnw verify + npm build
 │
-├── src/                         # ── MÃ NGUỒN ──
-│   ├── libs/
-│   │   └── rideflow-common/     # phần kỹ thuật dùng chung: EventEnvelope, Outbox/Inbox,
-│   │                            #   correlation ID, retry → DLQ, luật ArchUnit
+├── docs/                                      # ── BÁO CÁO & TÀI LIỆU ──
+│   ├── report.pdf                             # Báo cáo Bài tập lớn chính thức (PDF, 38 trang)
+│   ├── BaoCao_BTL_HeThongPhanTan_Nhom11.docx  # Bản nguồn Word của Báo cáo Bài tập lớn
+│   └── plan/                                  # Kế hoạch triển khai, phân công nhóm & quy trình làm việc
+│
+├── contracts/                                 # ── HỢP ĐỒNG GIAO THỨC ──
+│   ├── openapi/public-api.yaml                # Đặc tả REST API công khai (OpenAPI 3.0.3)
+│   └── asyncapi/asyncapi.yaml                 # Đặc tả 17 sự kiện bất đồng bộ (AsyncAPI 3.0.0)
+│
+├── src/                                       # ── MÃ NGUỒN ──
+│   ├── libs/rideflow-common/                  # EventEnvelope, Outbox/Inbox, CorrelationId, Retry/DLQ, ArchUnit
 │   ├── services/
-│   │   ├── api-gateway/         # :8080 cửa vào /api/**, event tap → SSE cho Monitor
-│   │   ├── user-service/        # :8081 đăng ký, đăng nhập, JWT
-│   │   ├── driver-service/      # :8082 trạng thái, vị trí, giữ chỗ tài xế
-│   │   ├── trip-service/        # :8083 vòng đời chuyến, tính cước
-│   │   ├── matching-service/    # :8084 ghép tài xế (Saga), Redis GEO
-│   │   ├── payment-service/     # :8085 giả lập thanh toán
-│   │   └── notification-service/# :8086 thông báo, retry → DLQ
-│   └── demo-client/             # React + Vite :5173 – Passenger, Driver, Monitor, Kịch bản demo
+│   │   ├── api-gateway/                       # :8080 – JWT, RequestSize 64KB, Consul lb://, SSE Event Tap
+│   │   ├── user-service/                      # :8081 – Đăng ký/đăng nhập, BCrypt, JWT HS256
+│   │   ├── driver-service/                    # :8082 – Trạng thái/GPS, Atomic SQL Reserve, Lease Sweeper 90s
+│   │   ├── trip-service/                      # :8083 – Vòng đời chuyến, Haversine + Dynamic Pricing
+│   │   ├── matching-service/                  # :8084 – Redis GEO, Saga Orchestrator, Compensation, Circuit Breaker
+│   │   ├── payment-service/                   # :8085 – Thanh toán mô phỏng (idempotent theo trip_id)
+│   │   └── notification-service/              # :8086 – Thông báo khách/tài xế, Retry 2s/5s/10s → DLQ Reprocess
+│   └── demo-client/                           # :5173 – Giao diện React + Vite (Passenger, Driver, Flow, Monitor, Chaos)
 │
-├── deploy/                      # ── TRIỂN KHAI ──
-│   ├── docker-compose.yml       # 10 container: 7 service + Postgres + RabbitMQ + Redis
-│   ├── Dockerfile               # 1 Dockerfile dùng chung cho mọi service Java
-│   └── postgres/                # script tạo 6 database
+├── deploy/                                    # ── TRIỂN KHAI HẠ TẦNG ──
+│   ├── docker-compose.yml                     # Cụm Docker Compose (Postgres, RabbitMQ, Redis, Consul, Jaeger + 7 app)
+│   ├── Dockerfile                             # Multi-stage Dockerfile dùng chung cho cả 7 service Java
+│   ├── postgres/init-databases.sql            # Khởi tạo 6 database PostgreSQL độc lập (rideflow_*)
+│   └── observability/                         # Cấu hình Loki, Promtail và Grafana Dashboard (profile observability)
 │
-├── tests/
-│   └── e2e/                     # kịch bản test chạy trên stack thật: regression, flow-a, flow-restart
-├── scripts/                     # start.sh (chạy), compose.sh, fault.sh (gây lỗi), load.sh (sinh tải – C7)
-├── contracts/                   # hợp đồng API: openapi/ (REST), asyncapi/ (event)
-└── docs/
-    ├── plan/                    # kế hoạch, phân công, quy trình
-    ├── report.pdf               # (nộp cuối kỳ)
-    └── slides.pdf               # (nộp cuối kỳ)
+├── scripts/                                   # start.sh, compose.sh, fault.sh (tiêm lỗi), scale.sh, load.sh (đo tải)
+└── tests/e2e/                                 # Kịch bản kiểm thử E2E: regression, flow-a/b/c/e/restart, cc2-assign, a3
 ```
 
-Bên trong **mỗi service** dùng cùng một layout (kiến trúc hexagonal, ArchUnit kiểm tra khi build). Ví dụ `trip-service`:
+Mỗi microservice nghiệp vụ đều tuân thủ cùng một cấu trúc **Hexagonal Architecture 4 lớp** (được kiểm tra tự động bởi `ArchitectureTest` khi chạy `./mvnw verify`):
+* `domain/` — Thực thể và quy tắc nghiệp vụ Java thuần (không phụ thuộc Spring/JPA/AMQP).
+* `application/` — Các use case điều phối và interface `port/out/`.
+* `adapter/` — `in/web` (REST Controller), `in/messaging` (RabbitMQ Listener + `InboxGuard`), `in/scheduler`, `out/persistence` (JPA + Flyway), `out/http` (REST Client + Circuit Breaker), `out/redis`.
+* `infrastructure/` — Cấu hình bean Spring, queue, bảo mật.
 
-```text
-src/services/trip-service/
-├── pom.xml
-└── src/
-    ├── main/java/com/rideflow/trip/
-    │   ├── TripServiceApplication.java
-    │   ├── domain/model/            # Trip, TripStatus – Java thuần, không framework
-    │   ├── application/             # use case (TripQueries…)
-    │   │   └── port/out/            # interface cần từ bên ngoài (TripRepository)
-    │   ├── adapter/
-    │   │   ├── in/web/              # REST controller
-    │   │   ├── in/messaging/        # nhận event RabbitMQ
-    │   │   └── out/persistence/     # JPA entity + repository
-    │   └── infrastructure/          # cấu hình Spring (queue, bean)
-    ├── main/resources/
-    │   ├── application.yml
-    │   └── db/migration/            # Flyway: V1__messaging_tables.sql, V2__trips.sql
-    └── test/java/…                  # unit test + ArchitectureTest
-```
+---
 
-## Cài đặt & chạy (cũng là hướng dẫn redeploy)
+## 🚀 Hướng dẫn Cài đặt & Chạy Hệ thống
 
-Yêu cầu: Docker Desktop, Git Bash (Windows) hoặc bash, Node 18+. JDK 21+ chỉ cần khi chạy service ngoài Docker.
+### Yêu cầu môi trường
+* **Docker Desktop** (đang chạy), **Git Bash** (trên Windows) hoặc **Bash** (Linux/macOS), **Node.js 18+**.
+* *(Tùy chọn)* **JDK 21+** nếu muốn chạy `./mvnw verify` trực tiếp ngoài Docker.
+
+### Khởi chạy nhanh toàn bộ hệ thống
 
 ```bash
-cp .env.example .env              # đổi mật khẩu trong .env, không commit file này
-bash scripts/start.sh             # build + chạy 10 container, chờ tới khi mọi service UP
-cd src/demo-client && npm install && npm run dev   # http://localhost:5173
+# 1. Tạo tệp cấu hình môi trường (đảm bảo JWT_SECRET >= 32 ký tự)
+cp .env.example .env
+
+# 2. Build và khởi chạy hạ tầng + 7 service Java (tự động chờ tới khi toàn bộ báo UP)
+bash scripts/start.sh
+
+# 3. (Tùy chọn) Bật thêm cụm gom log tập trung Loki + Promtail + Grafana (:3000)
+docker compose --env-file .env -f deploy/docker-compose.yml --profile observability up -d
+
+# 4. Khởi chạy giao diện Demo Client tại http://localhost:5173
+cd src/demo-client && npm install && npm run dev
 ```
 
-- RabbitMQ UI: http://localhost:15672 (user/pass trong `.env`)
-- Chạy riêng 1 service: `bash scripts/compose.sh up -d --build trip-service`
-- Chỉ hạ tầng (chạy service từ IDE): `bash scripts/compose.sh up -d postgres rabbitmq redis`
-- Dừng tất cả: `bash scripts/compose.sh down` (thêm `-v` để xoá dữ liệu)
+### Các cổng truy cập
 
-## Build & test
+| Giao diện / Dịch vụ | Địa chỉ | Ghi chú |
+|---|---|---|
+| **Demo Client UI** | http://localhost:5173 | Giao diện Hành khách, Tài xế, Đồ thị luồng & Kịch bản lỗi |
+| **API Gateway & Health** | http://localhost:8080/api/monitor/health | Trạng thái tổng hợp của 6 microservice qua Consul |
+| **Consul UI** | http://localhost:8500 | Danh sách instance đăng ký & trạng thái health check |
+| **RabbitMQ Management** | http://localhost:15672 | Đăng nhập theo `RABBITMQ_USERNAME` / `RABBITMQ_PASSWORD` trong `.env` |
+| **Jaeger Tracing UI** | http://localhost:16686 | Tra cứu trace phân tán xuyên REST + RabbitMQ |
+| **Grafana Dashboard** | http://localhost:3000 | Khi bật `--profile observability` (lọc log theo `correlationId` / `traceId`) |
+
+* Dừng toàn bộ hệ thống: `bash scripts/compose.sh down` *(thêm `-v` nếu muốn xóa sạch dữ liệu volume)*.
+
+---
+
+## 🧪 Kiểm thử Tự động, E2E & Mở rộng Đa bản sao
+
+Dự án bao gồm **43 lớp kiểm thử tự động** (JUnit 5, ArchUnit, Testcontainers PostgreSQL/Redis thật) trên cả 8 module Java và **bộ kịch bản E2E** chạy trực tiếp qua API Gateway:
 
 ```bash
-./mvnw verify                                      # Windows: mvnw.cmd verify — unit test + ArchUnit
-bash tests/e2e/regression.sh                       # stack đang chạy; phải 9/9
-bash tests/e2e/flow-a.sh                           # Flow A; bước FAIL đầu tiên = tiến độ
-bash tests/e2e/flow-restart.sh                     # tắt payment giữa luồng → bật lại → PAID
+# 1. Chạy toàn bộ 43 lớp unit/integration/concurrency test + kiểm tra kiến trúc ArchUnit
+./mvnw verify          # Trên Windows CMD/PowerShell: .\mvnw.cmd verify
+
+# 2. Chạy bộ kiểm thử E2E trên cụm Docker Compose đang chạy
+bash tests/e2e/regression.sh
+bash tests/e2e/flow-a.sh
+bash tests/e2e/flow-b.sh
+bash tests/e2e/cc2-assign.sh
+bash tests/e2e/flow-c.sh
+bash tests/e2e/flow-e.sh
+bash tests/e2e/flow-restart.sh
+bash tests/e2e/a3-payment-events.sh
+
+# 3. Kiểm chứng mở rộng ngang (scale 2 matching-service + 2 trip-service) & đo tải
+bash scripts/scale.sh 2 2
+bash scripts/load.sh 10 50
 ```
 
-## Kịch bản demo (đề mục 7.4)
+---
 
-| # | Kịch bản | Cách chạy | Người trình bày |
+## 🎬 7 Kịch bản Trình diễn Bắt buộc (Mục 7.4)
+
+Tài khoản seed sẵn để demo trên giao diện (mật khẩu chung `demo1234`):
+* **Hành khách:** `passenger1@rideflow.demo`, `passenger2@rideflow.demo`
+* **Tài xế:** `driver1@rideflow.demo` (`D01`), `driver2@rideflow.demo` (`D02`), `driver3@rideflow.demo` (`D03`)
+
+| # | Kịch bản trình diễn | Thao tác trên Demo UI / Script | Kết quả kiểm chứng |
 |---|---|---|---|
-| 1 | Start service độc lập; tài xế online | `scripts/compose.sh up -d <svc>`; Driver panel → Online | B |
-| 2 | Khách đặt xe → Matching chọn tài xế → nhận → hoàn thành → thanh toán → thông báo (Flow A) | Passenger + Driver panel; theo dõi Events trên Monitor | A |
-| 3 | 2 khách cùng lúc tranh 1 tài xế (Flow B) | Nút "Flow B: 2 khách cùng lúc" | B |
-| 4 | Tắt service giữa luồng → message chờ trong queue → bật lại xử lý tiếp | `bash scripts/fault.sh kill payment-service` … `start` | C |
-| 5 | Retry → DLQ → reprocess (Flow C) | Chaos fail-rate trên panel Kịch bản demo | C |
-| 6 | Event trùng → xử lý 1 lần (Flow D) | Nút "replay" trên một event | C |
-| 7 | Gán tài xế lỗi → Saga compensation (Flow E) | "Bật lỗi assign" rồi đặt xe | A + B |
+| **1** | Khởi động dịch vụ độc lập & Tài xế Online | `bash scripts/compose.sh up -d <svc>`; bảng **Driver** đăng nhập `driver1` → bật **Online** + cập nhật GPS | 6 service báo `UP` trên thanh trạng thái & Consul (`:8500`); `D01` chuyển sang `AVAILABLE` trên Redis GEO |
+| **2** | Luồng đặt xe trọn vẹn (**Flow A**) | Bảng **Passenger** bấm **Đặt xe** → bảng **Driver** bấm **Accept → Arrive → Start → Complete** *(hoặc `bash tests/e2e/flow-a.sh`)* | Chuyến đi qua đủ trạng thái tới `PAID`; hiển thị cước Haversine × surge; gửi thông báo cho 2 bên; `D01` về lại `AVAILABLE` |
+| **3** | Hai khách đặt cùng lúc tranh 1 tài xế (**Flow B**) | Chỉ để `D01` Online → bấm nút **Đặt 2 chuyến cùng lúc** ở mục Flow B *(hoặc `bash tests/e2e/flow-b.sh`)* | Nhờ **Atomic SQL Reservation**, đúng 1 chuyến giữ được `D01` (`DRIVER_ASSIGNED`), chuyến còn lại nhận `409` → `NO_DRIVER`, không gán trùng |
+| **4** | Tắt dịch vụ giữa luồng & Phục hồi (**Restart**) | `bash scripts/fault.sh kill payment-service` trước khi Complete → bật lại bằng `start` *(hoặc `bash tests/e2e/flow-restart.sh`)* | Chuyến giữ ở `COMPLETED`, sự kiện chờ bền vững trong queue durable; khi `payment-service` bật lại tự xử lý lên `PAID` |
+| **5** | Retry có giới hạn → DLQ → Reprocess (**Flow C**) | Đặt tỉ lệ lỗi `notification` = `1` → tạo sự kiện → chờ retry `2s → 5s → 10s` → tắt lỗi (`0`) → bấm **Đẩy lại DLQ** *(hoặc `bash tests/e2e/flow-c.sh`)* | Tin lỗi đi vào `.dlq` (hiển thị bộ đếm DLQ trên UI); sau khi bấm Reprocess, DLQ về `0` và thông báo chuyển `SENT` |
+| **6** | Sự kiện trùng lặp chỉ xử lý 1 lần (**Flow D**) | Bấm nút **Gửi lại** trên một sự kiện ở bảng Events *(cùng `eventId`)* | `InboxGuard` chặn sự kiện trùng tại bảng `inbox_event`, không sinh bản ghi thanh toán hoặc thông báo thứ hai |
+| **7** | Lỗi gán chuyến → Bù trừ Saga (**Flow E**) | Bật **Bật lỗi assign** ở mục Flow E → khách bấm **Đặt xe** *(hoặc `bash tests/e2e/flow-e.sh`)* | Saga giữ được `D01` nhưng gán vào `trip-service` lỗi (`503`) → tự động chạy `COMPENSATING`, nhả `D01` về `AVAILABLE`, đóng chuyến `NO_DRIVER`, kết thúc `COMPENSATED` |
 
-### Tài khoản demo & Flow A bằng UI
+---
 
-Dữ liệu seed (không phải secret), mật khẩu chung `demo1234`: khách `passenger1@rideflow.demo`, `passenger2@rideflow.demo`; tài xế `driver1@rideflow.demo` … `driver3@rideflow.demo` (liên kết D01–D03). Cần `JWT_SECRET` ≥ 32 ký tự trong `.env`.
+## 👥 Phân công Thành viên Nhóm 11
 
-1. Passenger panel → Đăng nhập (đã điền sẵn passenger1) → Đặt xe; panel hiện trạng thái, cước.
-2. Driver panel → Đăng nhập (driver1) → Bật Online (và cập nhật GPS) trước khi khách đặt xe.
-3. Khi chuyến ở `DRIVER_ASSIGNED`: Driver panel bấm Accept → Start → Complete; xem PAID và notification trên Monitor.
+Mỗi thành viên phụ trách trọn vẹn một lát cắt dọc (*vertical slice*: Domain → API/Messaging → Persistence → Kiểm thử → Tính năng nâng cao mục 7.5):
 
-## Phân công
-
-Chi tiết từng task, điểm độ khó và ma trận test: [`docs/plan/team-split.md`](docs/plan/team-split.md).
-
-| Thành viên | MSSV | Phụ trách | Demo flow | Chương report |
+| STT | Thành viên | MSSV | Dịch vụ & Tính năng nâng cao (7.5) phụ trách | Kịch bản Demo |
 |---|---|---|---|---|
-| A – Nguyễn Minh Đăng | | user-service, trip-service (vòng đời, tính cước), JWT gateway, Passenger panel; **7.5:** Consul discovery, dynamic pricing | A, E (trip) | 1–3, 4, 9, 12 + phần ch.13 |
-| B – Phạm Hải Long | | driver-service (atomic reservation), matching-service (Saga), Driver panel; **7.5:** circuit breaker, nhiều instance | B, E (saga) | 5, 6, 7, 8, 10 + phần ch.13; tổng hợp report |
-| C – Lê Nguyên Nhật Minh | | payment, notification (retry/DLQ), Redis GEO, CI, đo hiệu năng, Monitor; **7.5:** tracing Jaeger, log Loki/Grafana | C, D, restart | 11, 14, 15, 16–19 + phần ch.13; slides |
+| **1** | **Nguyễn Minh Đăng** (A) | `B23DCDT045` | `user-service`, `trip-service` (máy trạng thái vòng đời, tính cước Haversine, Outbox, assign idempotent), xác thực JWT tại `api-gateway`, Passenger Panel. **Nâng cao 7.5:** Consul Service Discovery (`lb://`), Dynamic Pricing (`surge 1.00–2.00`). | Flow A, Flow E *(trip)* |
+| **2** | **Phạm Hải Long** (B) | `B23DCVT258` | `driver-service` (Atomic SQL Reservation, Lease Sweeper 90s), `matching-service` (Saga Orchestrator, Compensation, `SagaRecoveryJob`, Reject flow), Driver Panel, tổng hợp Báo cáo (`docs/report.pdf`). **Nâng cao 7.5:** Circuit Breaker (Resilience4j), Multi-instance Scaling. | Flow B, Flow E *(saga)* |
+| **3** | **Lê Nguyên Nhật Minh** (C) | `B23DCVT274` | `payment-service`, `notification-service` (Bounded Retry → DLQ, Reprocess), Redis GEO Projection trong `matching-service`, GitHub Actions CI, Monitor & Chaos Panel, kịch bản đo tải. **Nâng cao 7.5:** Distributed Tracing (Jaeger), Centralized Logging (Loki/Promtail/Grafana). | Flow C, Flow D, Restart |
 
-## Trạng thái
+---
 
-| Có sẵn (Phase 0) | Đang làm (xem team-split) |
-|---|---|
-| 7 service khởi động, health, Flyway schema, API đọc cho Monitor | Đặt xe, reserve, Saga, thanh toán, tính cước |
-| `rideflow-common`: `EventEnvelope`, Outbox/Inbox, correlation filter, retry 2s/5s/10s → DLQ | JWT / đăng ký có role |
-| Consumer mẫu có inbox (notification-service) | Chaos endpoint phía service, DLQ reprocess |
-| Gateway: SSE monitor, health tổng, replay event, giới hạn body 64KB | Redis GEO projection |
-| Eval: `regression.sh` 9/9; `flow-a.sh`, `flow-restart.sh` (đang đỏ – đúng kỳ vọng) | `flow-b/c/e.sh`, `scripts/load.sh` |
+## 📚 Công nghệ Sử dụng
 
-## Nguồn tham khảo
-
-- Thư viện: Spring Boot 3.3, Spring Cloud Gateway, Spring AMQP, Flyway, ArchUnit, React, Vite.
+* **Backend & Gateway:** Java 21, Spring Boot 3.3.4, Spring Cloud 2023.0.3 (Gateway, Consul Discovery, LoadBalancer, CircuitBreaker Resilience4j), Spring Data JPA, Spring AMQP, JJWT 0.12.6.
+* **Cơ sở dữ liệu & Hạ tầng:** PostgreSQL 16, Flyway, RabbitMQ 3.13, Redis 7.2 (Geospatial), HashiCorp Consul 1.19.
+* **Quan sát & Kiểm thử:** Micrometer Tracing + OpenTelemetry, Jaeger 1.57, Grafana Loki 3.0, Promtail 3.0, Grafana 11.0, JUnit 5, ArchUnit 1.4.0, Testcontainers 1.21.4.
+* **Frontend:** React 18, Vite 5, Server-Sent Events (SSE).
