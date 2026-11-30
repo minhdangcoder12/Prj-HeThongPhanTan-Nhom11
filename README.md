@@ -12,7 +12,7 @@
 
 ## 📄 Báo cáo Bài tập lớn & Tài liệu Dự án
 
-> **[📘 Xem trực tiếp Báo cáo Bài tập lớn (PDF – `docs/report.pdf`)](docs/report.pdf)** *(hiển thị trực tiếp trên GitHub)*
+> **[Báo cáo (PDF – `docs/report.pdf`)](docs/report.pdf)** 
 >
 > - 📝 Bản nguồn Word: [`docs/BaoCao_BTL_HeThongPhanTan_Nhom11.docx`](docs/BaoCao_BTL_HeThongPhanTan_Nhom11.docx)
 > - 📐 Hợp đồng giao thức: [`contracts/openapi/public-api.yaml`](contracts/openapi/public-api.yaml) (OpenAPI 3.0.3) · [`contracts/asyncapi/asyncapi.yaml`](contracts/asyncapi/asyncapi.yaml) (AsyncAPI 3.0.0 – 17 sự kiện)
