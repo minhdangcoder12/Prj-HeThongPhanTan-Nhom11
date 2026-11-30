@@ -13,9 +13,6 @@
 ## 📄 Báo cáo Bài tập lớn & Tài liệu Dự án
 
 > **[Báo cáo (PDF – `docs/report.pdf`)](docs/report.pdf)** 
->
-> - 📝 Bản nguồn Word: [`docs/BaoCao_BTL_HeThongPhanTan_Nhom11.docx`](docs/BaoCao_BTL_HeThongPhanTan_Nhom11.docx)
-> - 📐 Hợp đồng giao thức: [`contracts/openapi/public-api.yaml`](contracts/openapi/public-api.yaml) (OpenAPI 3.0.3) · [`contracts/asyncapi/asyncapi.yaml`](contracts/asyncapi/asyncapi.yaml) (AsyncAPI 3.0.0 – 17 sự kiện)
 > - 📋 Tài liệu kế hoạch & quy ước nhóm: [`CONTRIBUTING.md`](CONTRIBUTING.md) · [`docs/plan/implementation-plan.md`](docs/plan/implementation-plan.md) · [`docs/plan/team-split.md`](docs/plan/team-split.md)
 
 ### Tóm tắt nội dung Báo cáo (`docs/report.pdf`)
